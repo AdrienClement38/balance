@@ -288,7 +288,13 @@ export function ScaleConnector({ activeProfile, onMeasurementSaved }: ScaleConne
       )}
 
       {connectionState === "disconnected" || connectionState === "completed" || connectionState === "error" ? (
-        <button onClick={connect} className="btn btn-primary" style={{ width: "100%", height: "46px" }}>
+        <button
+          onClick={connect}
+          // Relancer pendant l'enregistrement annulerait les nouvelles tentatives d'envoi de la pesée.
+          disabled={saveStatus === "saving"}
+          className="btn btn-primary"
+          style={{ width: "100%", height: "46px" }}
+        >
           <Bluetooth size={18} />
           <span>Lancer une pesée</span>
         </button>

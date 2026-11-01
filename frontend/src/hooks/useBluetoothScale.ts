@@ -47,6 +47,9 @@ const MIN_BODY_RAW = 100; // 10,0 kg : en dessous, personne n'est (encore) vraim
 const IMPEDANCE_WAIT_MS = 8000; // après un poids stabilisé, attente max de l'impédance -> sinon poids seul
 const IMPEDANCE_DEBOUNCE_MS = 1000; // après réception de l'impédance, court délai avant de conclure
 
+// Levée pour arrêter net une pesée devenue caduque (relancée ou annulée entre-temps).
+const PESEE_CADUQUE = new Error("pesée caduque");
+
 // Services candidats déclarés à requestDevice (sinon Web Bluetooth bloque leur accès).
 // Couvre QN Type 1 (FFE0), QN Type 2 (FFF0), les services GATT standards de pesée,
 // et quelques services de modules BLE courants — pour pouvoir découvrir le bon.
@@ -180,6 +183,11 @@ export function useBluetoothScale() {
   const impedanceTimerRef = useRef<number | undefined>(undefined);
   const settleTimerRef = useRef<number | undefined>(undefined);
   const userClosingRef = useRef<boolean>(false); // déconnexion volontaire (pas une erreur)
+  // Numéro de la pesée en cours, incrémenté à chaque relance ou annulation : la précédente,
+  // encore suspendue sur une opération Bluetooth, s'arrête à son prochain point d'attente au
+  // lieu de continuer à côté de la nouvelle (reconnexions croisées, file GATT encombrée).
+  const tentativeRef = useRef<number>(0);
+  const derniereDeconnexionRef = useRef<number>(0); // pour situer une relance dans le diagnostic
 
   const log = useCallback((bytes: Uint8Array, note: string, checksumOk: boolean | null) => {
     const entry: FrameLogEntry = {
@@ -219,6 +227,7 @@ export function useBluetoothScale() {
 
   const disconnect = useCallback(() => {
     clearTimers();
+    tentativeRef.current++; // la pesée en cours s'arrête là, sans rouvrir le lien
     userClosingRef.current = true; // déconnexion volontaire -> ne pas la traiter en erreur
     if (gattServerRef.current && gattServerRef.current.connected) {
       gattServerRef.current.disconnect();
@@ -416,6 +425,14 @@ export function useBluetoothScale() {
   );
 
   const connect = useCallback(async () => {
+    const tentative = ++tentativeRef.current;
+    const suite = () => {
+      if (tentative !== tentativeRef.current) throw PESEE_CADUQUE;
+    };
+    // Une pesée caduque n'écrit plus dans le diagnostic de la suivante.
+    const note = (texte: string) => {
+      if (tentative === tentativeRef.current) logNote(texte);
+    };
     setErrorMsg(null);
     setConnectionState("scanning");
     setCurrentWeight(0);
@@ -453,11 +470,13 @@ export function useBluetoothScale() {
       // 1. Réutiliser l'appareil déjà sélectionné pendant cette session : pas de re-sélection.
       //    (gatt.connect() sur un appareil connu n'exige ni geste utilisateur ni sélecteur.)
       let device: any = deviceRef.current;
+      const reprise = device !== null;
 
       // 2. Sinon, tenter un appareil déjà autorisé par Chrome (permissions persistantes,
       //    nécessite les flags Chrome — voir README).
       if (!device && nav.bluetooth.getDevices) {
         const permitted = await nav.bluetooth.getDevices();
+        suite();
         device =
           permitted.find(
             (d: any) =>
@@ -471,7 +490,7 @@ export function useBluetoothScale() {
           // Tracé dans le DIAGNOSTIC, pas seulement dans la console : c'est ce qui
           // distingue une autorisation persistante (potentiellement périmée) d'une
           // sélection fraîche, et donc explique une découverte anormalement rapide.
-          logNote(`Appareil repris d'une autorisation persistante : ${device.name || "sans nom"}.`);
+          note(`Appareil repris d'une autorisation persistante : ${device.name || "sans nom"}.`);
         }
       }
 
@@ -481,19 +500,29 @@ export function useBluetoothScale() {
           acceptAllDevices: true,
           optionalServices: SCALE_SERVICES,
         });
-        logNote(`Appareil choisi dans le sélecteur : ${device.name || "sans nom"}.`);
+        suite();
+        note(`Appareil choisi dans le sélecteur : ${device.name || "sans nom"}.`);
       }
 
       deviceRef.current = device; // mémoriser pour les prochaines pesées
 
       setConnectionState("connecting");
       startTimeRef.current = Date.now();
+      if (reprise) {
+        // L'écart avec la pesée précédente : ce qu'il faut savoir quand une pesée relancée
+        // juste après une autre échoue.
+        const ecart = derniereDeconnexionRef.current
+          ? `, lien coupé il y a ${Math.round((Date.now() - derniereDeconnexionRef.current) / 1000)} s`
+          : "";
+        note(`Balance de la pesée précédente reprise${ecart}.`);
+      }
 
       // Poser le listener une seule fois par appareil (évite les listeners empilés à la réutilisation).
       if (listenerDeviceRef.current !== device) {
         listenerDeviceRef.current = device;
         device.addEventListener("gattserverdisconnected", () => {
-          console.log("[balance] balance déconnectée.");
+          derniereDeconnexionRef.current = Date.now();
+          logNote("Balance déconnectée."); // dans le diagnostic, pas seulement la console
           if (completedRef.current) return; // fin normale après une pesée réussie
           clearTimers();
           if (!userClosingRef.current && stableWeightRef.current > 0) {
@@ -509,13 +538,15 @@ export function useBluetoothScale() {
       }
 
       const server = await device.gatt?.connect();
+      suite();
       if (!server) throw new Error("Impossible de se connecter au serveur GATT de la balance.");
       gattServerRef.current = server;
       setConnectionState("connected");
 
       // Découvrir la disposition GATT réelle (FFE0 Type 1, FFF0 Type 2, ou dynamique)
       // et journaliser les services/caractéristiques pour diagnostic.
-      const layout = await resolveScaleLayout(server, logNote);
+      const layout = await resolveScaleLayout(server, note);
+      suite();
       if (!layout || layout.notify.length === 0) {
         throw new Error(
           "Aucun service de balance compatible trouvé. Ouvrez le panneau Diagnostic et envoyez-moi la liste des services."
@@ -528,7 +559,8 @@ export function useBluetoothScale() {
       // Son absence expliquerait un abonnement impossible — sa présence l'écarte.
       for (const c of layout.notify) {
         const ds: any[] = (await c.getDescriptors?.().catch(() => [])) ?? [];
-        logNote(
+        suite();
+        note(
           `  descripteurs de ${shortUuid(c.uuid)} : ${ds.map((d) => shortUuid(d.uuid)).join(", ") || "(AUCUN)"}`
         );
       }
@@ -548,7 +580,7 @@ export function useBluetoothScale() {
         const uuid = cibles[i];
         const c = courant.notify.find((x: any) => x.uuid === uuid);
         if (!c) {
-          logNote(`Caractéristique ${shortUuid(uuid)} introuvable après reconnexion — ignorée.`);
+          note(`Caractéristique ${shortUuid(uuid)} introuvable après reconnexion — ignorée.`);
           continue;
         }
 
@@ -573,12 +605,14 @@ export function useBluetoothScale() {
               minuteur = window.setTimeout(() => rej(new Error("délai dépassé (6 s)")), 6000);
             }),
           ]);
+          suite();
           abonnees++;
           fileBloquee = false;
-          logNote(`Notifications actives sur ${shortUuid(c.uuid)}.`);
+          note(`Notifications actives sur ${shortUuid(c.uuid)}.`);
         } catch (e: any) {
+          suite(); // relancée ou annulée : surtout ne pas rouvrir le lien sous la nouvelle pesée
           const lien = gattServerRef.current?.connected ? "lien encore actif" : "LIEN DÉJÀ COUPÉ";
-          logNote(
+          note(
             `Notifications REFUSÉES sur ${shortUuid(uuid)} : ${e?.name || "Error"} — ${e?.message || e} [${lien}]`
           );
           if (/délai dépassé/.test(e?.message || "")) fileBloquee = true;
@@ -589,14 +623,17 @@ export function useBluetoothScale() {
           if (i < cibles.length - 1) {
             try {
               if (gattServerRef.current?.connected) gattServerRef.current.disconnect();
-              logNote("Reconnexion et redécouverte avant d'essayer la suivante…");
+              note("Reconnexion et redécouverte avant d'essayer la suivante…");
               const s2 = await deviceRef.current.gatt.connect();
+              suite();
               gattServerRef.current = s2;
-              const l2 = await resolveScaleLayout(s2, logNote);
+              const l2 = await resolveScaleLayout(s2, note);
+              suite();
               if (!l2 || l2.notify.length === 0) break;
               courant = l2;
             } catch (re: any) {
-              logNote(`Reconnexion impossible : ${re?.message || re}`);
+              suite();
+              note(`Reconnexion impossible : ${re?.message || re}`);
               break;
             }
           }
@@ -621,8 +658,10 @@ export function useBluetoothScale() {
             : "La balance s'est déconnectée avant d'avoir pu envoyer ses mesures : elle se rendort en quelques secondes. Remontez dessus pour la réveiller, puis relancez la pesée sans attendre."
         );
       }
-      logNote(`Notifications activées (${abonnees}/${cibles.length}). En attente de pesée…`);
+      note(`Notifications activées (${abonnees}/${cibles.length}). En attente de pesée…`);
     } catch (err: any) {
+      // Relancée ou annulée entre-temps : la nouvelle pesée a la main, on ne touche à rien.
+      if (tentative !== tentativeRef.current) return;
       const name = err?.name || "Error";
       const message = err?.message || String(err);
       console.error(`[balance] erreur Web Bluetooth : ${name}: ${message}`);
