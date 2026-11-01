@@ -188,6 +188,7 @@ export function useBluetoothScale() {
   // lieu de continuer à côté de la nouvelle (reconnexions croisées, file GATT encombrée).
   const tentativeRef = useRef<number>(0);
   const derniereDeconnexionRef = useRef<number>(0); // pour situer une relance dans le diagnostic
+  const reinitialisationRef = useRef<Promise<void>>(Promise.resolve()); // oubli de la balance en cours
 
   const log = useCallback((bytes: Uint8Array, note: string, checksumOk: boolean | null) => {
     const entry: FrameLogEntry = {
@@ -237,6 +238,28 @@ export function useBluetoothScale() {
     setCurrentImpedance(0);
     setFinalMeasurement(null);
   }, []);
+
+  // « Repartir de zéro » : remet l'app dans l'état d'un premier lancement. Coupe le lien, arrête
+  // la pesée en cours et oublie la balance, ici ET dans Chrome (forget) : la pesée suivante
+  // repasse par le sélecteur. Le Bluetooth du téléphone et la balance restent hors de portée
+  // d'une page web — l'écran rappelle ces deux gestes.
+  const reinitialiser = useCallback(() => {
+    const device = deviceRef.current;
+    disconnect();
+    deviceRef.current = null;
+    setErrorMsg(null);
+    setFrameLog([]);
+    reinitialisationRef.current = (async () => {
+      try {
+        // Les autorisations persistantes aussi (flags Chrome, voir README) : sinon getDevices()
+        // rendrait la même balance au lieu d'ouvrir le sélecteur.
+        const autorisees: any[] = (await (navigator as any).bluetooth?.getDevices?.()) ?? [];
+        for (const d of new Set([device, ...autorisees])) await d?.forget?.();
+      } catch {
+        /* forget() absent ou refusé : l'app, elle, a bien oublié la balance */
+      }
+    })();
+  }, [disconnect]);
 
   const complete = useCallback((weightKg: number, impedanceOhms: number) => {
     if (completedRef.current) return;
@@ -467,6 +490,10 @@ export function useBluetoothScale() {
     }
 
     try {
+      // Une remise à zéro tout juste lancée doit finir d'oublier la balance : un forget() tardif
+      // couperait la connexion de cette pesée-ci.
+      await reinitialisationRef.current;
+      suite();
       // 1. Réutiliser l'appareil déjà sélectionné pendant cette session : pas de re-sélection.
       //    (gatt.connect() sur un appareil connu n'exige ni geste utilisateur ni sélecteur.)
       let device: any = deviceRef.current;
@@ -699,5 +726,6 @@ export function useBluetoothScale() {
     frameLog,
     connect,
     disconnect,
+    reinitialiser,
   };
 }

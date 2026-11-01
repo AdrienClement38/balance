@@ -10,6 +10,7 @@ import {
   Activity,
   Terminal,
   Copy,
+  RotateCcw,
 } from "lucide-react";
 
 // Seuil d'impédance « anormalement basse » : en dessous, les jambes/pieds se sont
@@ -32,6 +33,7 @@ export function ScaleConnector({ activeProfile, onMeasurementSaved }: ScaleConne
     frameLog,
     connect,
     disconnect,
+    reinitialiser,
   } = useBluetoothScale();
 
   const [showDiagnostics, setShowDiagnostics] = useState(false);
@@ -40,6 +42,7 @@ export function ScaleConnector({ activeProfile, onMeasurementSaved }: ScaleConne
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [retryNonce, setRetryNonce] = useState(0); // incrémenté pour relancer une sauvegarde
   const [impedanceWarning, setImpedanceWarning] = useState<number | null>(null);
+  const [remisAZero, setRemisAZero] = useState(false); // message après « Repartir de zéro »
 
   // Enregistrement de la mesure finale, avec PLUSIEURS tentatives : l'important est que
   // la pesée aille jusqu'au bout (on préfère la fiabilité à la vitesse).
@@ -288,20 +291,48 @@ export function ScaleConnector({ activeProfile, onMeasurementSaved }: ScaleConne
       )}
 
       {connectionState === "disconnected" || connectionState === "completed" || connectionState === "error" ? (
-        <button
-          onClick={connect}
-          // Relancer pendant l'enregistrement annulerait les nouvelles tentatives d'envoi de la pesée.
-          disabled={saveStatus === "saving"}
-          className="btn btn-primary"
-          style={{ width: "100%", height: "46px" }}
-        >
-          <Bluetooth size={18} />
-          <span>Lancer une pesée</span>
-        </button>
+        <>
+          <button
+            onClick={() => {
+              setRemisAZero(false);
+              void connect();
+            }}
+            // Relancer pendant l'enregistrement annulerait les nouvelles tentatives d'envoi de la pesée.
+            disabled={saveStatus === "saving"}
+            className="btn btn-primary"
+            style={{ width: "100%", height: "46px" }}
+          >
+            <Bluetooth size={18} />
+            <span>Lancer une pesée</span>
+          </button>
+          {/* Dès qu'une pesée a été tentée (le diagnostic en garde la trace) : tout oublier, comme
+              au premier lancement. Même garde que « Lancer » pendant l'enregistrement. */}
+          {frameLog.length > 0 && (
+            <button
+              onClick={() => {
+                reinitialiser();
+                setRemisAZero(true);
+              }}
+              disabled={saveStatus === "saving"}
+              className="btn btn-secondary"
+              style={{ marginTop: "10px", padding: "6px 12px", fontSize: "0.8rem" }}
+            >
+              <RotateCcw size={14} />
+              <span>Repartir de zéro</span>
+            </button>
+          )}
+        </>
       ) : (
         <button onClick={disconnect} className="btn btn-secondary" style={{ width: "100%", height: "46px" }}>
           <span>Annuler la connexion</span>
         </button>
+      )}
+
+      {remisAZero && (
+        <p style={{ marginTop: "12px", fontSize: "0.82rem", color: "var(--text-secondary)" }}>
+          Connexion remise à zéro. Si ça bloque encore : coupe et rallume le Bluetooth du téléphone,
+          et attends que la balance s'éteigne avant de remonter dessus.
+        </p>
       )}
 
       {/* Journal de diagnostic des trames brutes (pour caler le protocole sur le matériel réel) */}
