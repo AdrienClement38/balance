@@ -306,14 +306,14 @@ export function ScaleConnector({ activeProfile, onMeasurementSaved }: ScaleConne
             <span>Lancer une pesée</span>
           </button>
           {/* Dès qu'une pesée a été tentée (le diagnostic en garde la trace) : tout oublier, comme
-              au premier lancement. Même garde que « Lancer » pendant l'enregistrement. */}
+              au premier lancement. Désactivé tant que la pesée n'est pas enregistrée : il l'effacerait. */}
           {frameLog.length > 0 && (
             <button
               onClick={() => {
                 reinitialiser();
                 setRemisAZero(true);
               }}
-              disabled={saveStatus === "saving"}
+              disabled={saveStatus === "saving" || saveStatus === "error"}
               className="btn btn-secondary"
               style={{ marginTop: "10px", padding: "6px 12px", fontSize: "0.8rem" }}
             >

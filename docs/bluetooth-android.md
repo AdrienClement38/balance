@@ -39,19 +39,30 @@ utilisation (voyage). Chrome et Android se mettent à jour seuls dans l'interval
 Après des semaines sans essai, une pesée a **abouti** sur le téléphone. Une seconde, lancée
 **juste après**, a de nouveau échoué ; son diagnostic n'a pas été relevé.
 
-La panne n'est donc pas permanente sur ce téléphone, et l'échec a suivi une pesée réussie :
-ça va dans le sens de la piste 1 ci-dessous (relancée aussitôt, la balance affichait encore
-le résultat précédent, hors mesure active).
+La panne n'est donc pas permanente sur ce téléphone. Si la balance affichait encore le
+résultat précédent au moment de la seconde, c'est compatible avec la piste 1 ci-dessous
+(abonnement accepté seulement pendant une mesure active) ; un délai trop court côté téléphone
+l'expliquerait aussi. Rien n'est encore établi.
 
-Test demandé : (1) après une pesée, descendre, attendre que l'écran de la balance s'éteigne,
-remonter, relancer ; (2) relancer pendant qu'elle affiche encore le résultat, puis copier le
-Diagnostic.
+Test demandé, **après la mise en ligne de novembre 2026** (avant, le diagnostic n'a pas les
+lignes décrites plus bas). À chaque essai, noter ce qu'affiche la balance au lancement, et
+copier le Diagnostic avant toute nouvelle pesée (lancer une pesée vide le journal) :
+
+1. après une pesée, descendre, attendre que l'écran s'éteigne, remonter, lancer ;
+2. relancer aussitôt, pendant que la balance affiche encore le résultat ;
+3. descendre et remonter aussitôt (nouvelle mesure en cours), puis lancer sans attendre.
+
+Le 2 et le 3 ont le même délai court. Si le 3 passe et pas le 2, c'est l'état de la balance
+qui compte (piste 1) ; s'ils échouent tous les deux, c'est le délai.
 
 Ajouté le même jour : le bouton « Repartir de zéro » (lien coupé, balance oubliée dans l'app
-et dans Chrome par `forget()`). Rechoisir la balance dans la liste a déjà échoué (tableau
-ci-dessous) : c'est un outil de test demandé par l'utilisateur, pas une explication. Son
-message rappelle les deux gestes qu'une page web ne peut pas faire : couper et rallumer le
-Bluetooth du téléphone, attendre que la balance s'éteigne.
+et dans Chrome par `forget()`, Diagnostic conservé). Rechoisir la balance dans la liste a
+déjà échoué (tableau ci-dessous), et après un échec l'app l'avait déjà oubliée : le bouton
+n'ajoute que `forget()` et du temps. C'est un outil de test demandé par l'utilisateur, pas une
+explication : une pesée qui passe après lui ne met en cause ni l'app ni l'autorisation, elle se
+lit avec « Dernière coupure du lien il y a N s. ». Son message rappelle les deux gestes qu'une
+page web ne peut pas faire : couper et rallumer le Bluetooth du téléphone, attendre que la
+balance s'éteigne.
 
 ## Hypothèses RÉFUTÉES — ne pas y revenir
 
@@ -100,8 +111,17 @@ Aucun n'a résolu le symptôme, mais tous faussaient le diagnostic :
 Le panneau « Diagnostic » sous le bouton de pesée journalise, dans l'ordre : l'origine de
 l'appareil (sélecteur ou autorisation persistante), les services, les caractéristiques
 **avec leurs propriétés**, leurs **descripteurs**, puis chaque tentative d'abonnement avec
-le nom de l'erreur et l'**état du lien**. Depuis le 2026-11-01, il note aussi les
-déconnexions de la balance et, pour une pesée relancée, le temps écoulé depuis la précédente. Le bouton « Copier » met tout dans le presse-papier.
+le nom de l'erreur et l'**état du lien**. Le bouton « Copier » met tout dans le presse-papier.
+
+Depuis la mise en ligne de novembre 2026, il note aussi :
+
+- l'origine « Balance de la pesée précédente reprise. » ;
+- juste avant la connexion, « Dernière coupure du lien il y a N s. », si l'app a vu une
+  coupure depuis son chargement ;
+- « Lien coupé. » à **chaque** coupure, y compris celles que l'app provoque elle-même (fin de
+  pesée, passage à la 2e caractéristique, abandon après échec, Annuler, « Repartir de zéro »,
+  connexion refermée après une annulation) : ce n'est donc pas forcément la balance qui coupe ;
+- « Remise à zéro : balance oubliée. » après le bouton, qui garde le reste du journal.
 
 C'est ce journal qui a permis de réfuter les hypothèses ci-dessus — toujours le demander
 avant de formuler une explication.

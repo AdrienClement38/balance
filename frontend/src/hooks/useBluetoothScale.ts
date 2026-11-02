@@ -169,7 +169,7 @@ export function useBluetoothScale() {
 
   const gattServerRef = useRef<any | null>(null);
   const deviceRef = useRef<any | null>(null); // appareil sélectionné, réutilisé dans la session
-  const listenerDeviceRef = useRef<any | null>(null); // appareil sur lequel le listener est déjà posé
+  const listenerDeviceRef = useRef<any | null>(null); // appareil déjà écouté = le dernier utilisé, gardé après un échec
   const writeUnitRef = useRef<any | null>(null);
   const writeTimeRef = useRef<any | null>(null);
   const divisorRef = useRef<number>(100);
@@ -239,16 +239,16 @@ export function useBluetoothScale() {
     setFinalMeasurement(null);
   }, []);
 
-  // « Repartir de zéro » : remet l'app dans l'état d'un premier lancement. Coupe le lien, arrête
-  // la pesée en cours et oublie la balance, ici ET dans Chrome (forget) : la pesée suivante
-  // repasse par le sélecteur. Le Bluetooth du téléphone et la balance restent hors de portée
-  // d'une page web — l'écran rappelle ces deux gestes.
+  // « Repartir de zéro » : comme un premier lancement, sauf le Diagnostic et l'heure de la dernière
+  // coupure, gardés pour l'enquête. Coupe le lien, arrête la pesée en cours et oublie la balance,
+  // ici ET dans Chrome (forget) : la pesée suivante repasse par le sélecteur. Le Bluetooth du
+  // téléphone et la balance restent hors de portée d'une page web — l'écran rappelle ces gestes.
   const reinitialiser = useCallback(() => {
-    const device = deviceRef.current;
+    const device = deviceRef.current ?? listenerDeviceRef.current; // après un échec, deviceRef est déjà vidé
     disconnect();
     deviceRef.current = null;
     setErrorMsg(null);
-    setFrameLog([]);
+    logNote("Remise à zéro : balance oubliée."); // le journal de l'échec reste à copier
     reinitialisationRef.current = (async () => {
       try {
         // Les autorisations persistantes aussi (flags Chrome, voir README) : sinon getDevices()
@@ -259,7 +259,7 @@ export function useBluetoothScale() {
         /* forget() absent ou refusé : l'app, elle, a bien oublié la balance */
       }
     })();
-  }, [disconnect]);
+  }, [disconnect, logNote]);
 
   const complete = useCallback((weightKg: number, impedanceOhms: number) => {
     if (completedRef.current) return;
@@ -535,13 +535,11 @@ export function useBluetoothScale() {
 
       setConnectionState("connecting");
       startTimeRef.current = Date.now();
-      if (reprise) {
-        // L'écart avec la pesée précédente : ce qu'il faut savoir quand une pesée relancée
-        // juste après une autre échoue.
-        const ecart = derniereDeconnexionRef.current
-          ? `, lien coupé il y a ${Math.round((Date.now() - derniereDeconnexionRef.current) / 1000)} s`
-          : "";
-        note(`Balance de la pesée précédente reprise${ecart}.`);
+      if (reprise) note("Balance de la pesée précédente reprise.");
+      // L'écart avec la coupure précédente, après une pesée réussie comme après un échec ou une
+      // remise à zéro : ce qu'il faut savoir quand une pesée relancée juste après une autre échoue.
+      if (derniereDeconnexionRef.current) {
+        note(`Dernière coupure du lien il y a ${Math.round((Date.now() - derniereDeconnexionRef.current) / 1000)} s.`);
       }
 
       // Poser le listener une seule fois par appareil (évite les listeners empilés à la réutilisation).
@@ -549,7 +547,9 @@ export function useBluetoothScale() {
         listenerDeviceRef.current = device;
         device.addEventListener("gattserverdisconnected", () => {
           derniereDeconnexionRef.current = Date.now();
-          logNote("Balance déconnectée."); // dans le diagnostic, pas seulement la console
+          // Toute coupure, y compris celles que l'app provoque (fin de pesée, reconnexion, abandon,
+          // Annuler, remise à zéro) : ce n'est pas forcément la balance qui coupe.
+          logNote("Lien coupé.");
           if (completedRef.current) return; // fin normale après une pesée réussie
           clearTimers();
           if (!userClosingRef.current && stableWeightRef.current > 0) {
@@ -565,6 +565,9 @@ export function useBluetoothScale() {
       }
 
       const server = await device.gatt?.connect();
+      // Annulée ou remise à zéro pendant la connexion : refermer le lien qui vient de s'ouvrir, sinon
+      // il reste tenu sans personne derrière. Une relance sans remise à zéro, elle, le réutilise.
+      if (tentative !== tentativeRef.current && userClosingRef.current) server?.disconnect();
       suite();
       if (!server) throw new Error("Impossible de se connecter au serveur GATT de la balance.");
       gattServerRef.current = server;
@@ -649,11 +652,16 @@ export function useBluetoothScale() {
           // l'opération abandonnée, et les objets deviennent invalides après reconnexion).
           if (i < cibles.length - 1) {
             try {
-              if (gattServerRef.current?.connected) gattServerRef.current.disconnect();
               note("Reconnexion et redécouverte avant d'essayer la suivante…");
+              if (gattServerRef.current?.connected) gattServerRef.current.disconnect();
+              // Le gestionnaire de déconnexion vient de remettre l'écran sur « Prêt » : la pesée
+              // continue, et « Annuler » doit rester proposé.
+              setConnectionState("connecting");
               const s2 = await deviceRef.current.gatt.connect();
+              if (tentative !== tentativeRef.current && userClosingRef.current) s2?.disconnect();
               suite();
               gattServerRef.current = s2;
+              setConnectionState("connected");
               const l2 = await resolveScaleLayout(s2, note);
               suite();
               if (!l2 || l2.notify.length === 0) break;
@@ -677,8 +685,8 @@ export function useBluetoothScale() {
         } catch {
           /* déjà fermé */
         }
+        // listenerDeviceRef reste : Chrome rendra le même objet, déjà écouté (sinon écouteur en double).
         deviceRef.current = null;
-        listenerDeviceRef.current = null;
         throw new Error(
           fileBloquee
             ? "La balance accepte la connexion et expose bien ses caractéristiques, mais n'active jamais ses notifications. Montez sur la balance AVANT de lancer la pesée et gardez-y les pieds : sur certains modèles, elle n'autorise l'abonnement que pendant une mesure active. Si ça persiste, envoyez-moi le Diagnostic."
