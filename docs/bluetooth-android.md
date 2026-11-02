@@ -3,6 +3,9 @@
 > **État au 2026-10-02 : NON RÉSOLU.** Fonctionne sur PC (Windows/Chrome), échoue sur
 > téléphone Android. Ce document existe pour qu'on ne refasse pas trois fois les mêmes
 > hypothèses : chacune de celles listées plus bas a été **réfutée par une preuve**.
+>
+> **2026-11-01 : une pesée a abouti sur le téléphone**, la première depuis la panne ; une
+> seconde, lancée juste après, a échoué. Voir « Retour terrain du 2026-11-01 ».
 
 ## Symptôme
 
@@ -30,6 +33,25 @@ utilisation (voyage). Chrome et Android se mettent à jour seuls dans l'interval
 - La lecture des descripteurs **aboutit en 1 ms** : la pile GATT fonctionne.
 - Le lien reste **actif** pendant l'échec : la balance ne se déconnecte pas.
 - Seule l'activation des notifications reste en suspens.
+
+## Retour terrain du 2026-11-01
+
+Après des semaines sans essai, une pesée a **abouti** sur le téléphone. Une seconde, lancée
+**juste après**, a de nouveau échoué ; son diagnostic n'a pas été relevé.
+
+La panne n'est donc pas permanente sur ce téléphone, et l'échec a suivi une pesée réussie :
+ça va dans le sens de la piste 1 ci-dessous (relancée aussitôt, la balance affichait encore
+le résultat précédent, hors mesure active).
+
+Test demandé : (1) après une pesée, descendre, attendre que l'écran de la balance s'éteigne,
+remonter, relancer ; (2) relancer pendant qu'elle affiche encore le résultat, puis copier le
+Diagnostic.
+
+Ajouté le même jour : le bouton « Repartir de zéro » (lien coupé, balance oubliée dans l'app
+et dans Chrome par `forget()`). Rechoisir la balance dans la liste a déjà échoué (tableau
+ci-dessous) : c'est un outil de test demandé par l'utilisateur, pas une explication. Son
+message rappelle les deux gestes qu'une page web ne peut pas faire : couper et rallumer le
+Bluetooth du téléphone, attendre que la balance s'éteigne.
 
 ## Hypothèses RÉFUTÉES — ne pas y revenir
 
@@ -78,7 +100,8 @@ Aucun n'a résolu le symptôme, mais tous faussaient le diagnostic :
 Le panneau « Diagnostic » sous le bouton de pesée journalise, dans l'ordre : l'origine de
 l'appareil (sélecteur ou autorisation persistante), les services, les caractéristiques
 **avec leurs propriétés**, leurs **descripteurs**, puis chaque tentative d'abonnement avec
-le nom de l'erreur et l'**état du lien**. Le bouton « Copier » met tout dans le presse-papier.
+le nom de l'erreur et l'**état du lien**. Depuis le 2026-11-01, il note aussi les
+déconnexions de la balance et, pour une pesée relancée, le temps écoulé depuis la précédente. Le bouton « Copier » met tout dans le presse-papier.
 
 C'est ce journal qui a permis de réfuter les hypothèses ci-dessus — toujours le demander
 avant de formuler une explication.
