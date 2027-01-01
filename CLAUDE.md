@@ -57,7 +57,9 @@ Chaque pesée est poussée vers AC-KINETIK (dépôt `Fitness-App`, dossier voisi
   `FITNESS_SYNC_EMAILS` = l'email de connexion à **Balance** (qui déclenche),
   `FITNESS_SYNC_TARGET_EMAIL` = l'email de connexion à **AC-KINETIK** (où ça atterrit).
   Les confondre produit une panne parfaitement silencieuse.
-- Les secrets vivent **uniquement** dans le panel AlwaysData. Ce dépôt est **public**.
+- Les secrets vivent **uniquement** dans `backend/.env` sur le serveur (droits 600), **jamais** dans
+  l'environnement du panel : l'hébergeur le recopie dans ses journaux à chaque démarrage, et une ligne
+  du panel passe avant le `.env`. Ce dépôt est **public**.
 
 ## Pesée bloquée sur Android
 
